@@ -283,6 +283,74 @@ mod tests {
         );
     }
 
+    /// Regression: Select where one branch is an Input ciphertext and the other
+    /// is a graph-internal derived value (input + const). This is the shape that
+    /// triggered a `value >> 8` LSB-drop in a downstream executor; the mock must
+    /// return the chosen branch's bytes exactly, with the correct FHE type tag.
+    #[test]
+    fn evaluate_select_input_vs_intermediate() {
+        use encrypt_dsl::graph::GraphBuilder;
+        let mut gb = GraphBuilder::new();
+        let a = gb.add_input(4); // EUint64 input
+        let cond = gb.add_input(0); // EBool
+        let one = gb.add_constant(4, 1u128);
+        let a_plus_1 = gb.add_op(FheOperation::Add as u8, 4, a, one);
+        // if cond { a } else { a + 1 } — true branch is Input, false branch is intermediate
+        let r_true_is_input =
+            gb.add_ternary_op(FheOperation::Select as u8, 4, cond, a, a_plus_1);
+        // if cond { a + 1 } else { a } — mirrored: true branch intermediate, false Input
+        let r_false_is_input =
+            gb.add_ternary_op(FheOperation::Select as u8, 4, cond, a_plus_1, a);
+        gb.add_output(4, r_true_is_input);
+        gb.add_output(4, r_false_is_input);
+        let graph = gb.serialize();
+
+        // cond = true → expect [a, a+1]
+        let mut engine = MockComputeEngine::new();
+        let a_d = engine.encode_constant(FheType::EUint64, 42).unwrap();
+        let c_d = engine.encode_constant(FheType::EBool, 1).unwrap();
+        let result = evaluate_graph(&mut engine, &graph, &[a_d, c_d]).unwrap();
+        assert_eq!(decrypt_u64(&mut engine, &result.output_digests[0]), 42);
+        assert_eq!(decrypt_u64(&mut engine, &result.output_digests[1]), 43);
+
+        // cond = false → expect [a+1, a]
+        let mut engine = MockComputeEngine::new();
+        let a_d = engine.encode_constant(FheType::EUint64, 42).unwrap();
+        let c_d = engine.encode_constant(FheType::EBool, 0).unwrap();
+        let result = evaluate_graph(&mut engine, &graph, &[a_d, c_d]).unwrap();
+        assert_eq!(decrypt_u64(&mut engine, &result.output_digests[0]), 43);
+        assert_eq!(decrypt_u64(&mut engine, &result.output_digests[1]), 42);
+    }
+
+    /// Regression: Select must tag its output digest with the node's `fhe_type`,
+    /// not infer it from operand byte length. Verifies the stored digest matches
+    /// `keccak256(fhe_type || result_bytes)` for a non-default scalar type.
+    #[test]
+    fn evaluate_select_digest_uses_node_fhe_type() {
+        use crate::mock::mock_digest_bytes;
+        use encrypt_dsl::graph::GraphBuilder;
+        let mut gb = GraphBuilder::new();
+        let a = gb.add_input(1); // EUint8
+        let b = gb.add_input(1);
+        let cond = gb.add_input(0); // EBool
+        let r = gb.add_ternary_op(FheOperation::Select as u8, 1, cond, a, b);
+        gb.add_output(1, r);
+        let graph = gb.serialize();
+
+        let mut engine = MockComputeEngine::new();
+        let a_d = engine.encode_constant(FheType::EUint8, 7).unwrap();
+        let b_d = engine.encode_constant(FheType::EUint8, 9).unwrap();
+        let c_d = engine.encode_constant(FheType::EBool, 1).unwrap();
+        let result = evaluate_graph(&mut engine, &graph, &[a_d, b_d, c_d]).unwrap();
+        let bytes = engine.decrypt(&result.output_digests[0], FheType::EUint8).unwrap();
+        // EUint8 byte_width is 1; encode_constant stores u128 LE (16 bytes), so the
+        // selected value's stored payload is 16 bytes. The digest must be tagged
+        // with EUint8 (the Select node's fhe_type), not the inferred EUint64.
+        let expected_digest = mock_digest_bytes(FheType::EUint8, &7u128.to_le_bytes());
+        assert_eq!(result.output_digests[0], expected_digest);
+        assert_eq!(bytes[0], 7);
+    }
+
     #[test]
     fn evaluate_not_enough_inputs() {
         let mut engine = MockComputeEngine::new();

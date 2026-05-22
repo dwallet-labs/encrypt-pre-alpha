@@ -93,15 +93,12 @@ impl ComputeEngine for MockComputeEngine {
         condition: &CiphertextDigest,
         if_true: &CiphertextDigest,
         if_false: &CiphertextDigest,
+        fhe_type: FheType,
     ) -> Result<CiphertextDigest, Self::Error> {
         let cond = self.lookup(condition, FheType::EBool)?;
-        // Infer result type from the true branch value length
-        let t = self.lookup_raw(if_true)?;
-        let f = self.lookup_raw(if_false)?;
+        let t = self.lookup(if_true, fhe_type)?;
+        let f = self.lookup(if_false, fhe_type)?;
         let result = mock_select_value_bytes(&cond, &t, &f);
-        // Use EUint64 as default fhe_type for digest (same as before for scalars)
-        // For vectors the digest just needs to be unique — type is tracked separately
-        let fhe_type = self.infer_type_from_len(t.len());
         Ok(self.store_bytes(fhe_type, &result))
     }
 
@@ -115,7 +112,7 @@ impl ComputeEngine for MockComputeEngine {
     ) -> Result<CiphertextDigest, Self::Error> {
         if op == FheOperation::Select {
             // Select uses EBool condition — special lookup
-            return self.select(a, b, c);
+            return self.select(a, b, c, fhe_type);
         }
         let av = self.lookup(a, fhe_type)?;
         let bv = self.lookup(b, fhe_type)?;
@@ -168,27 +165,6 @@ impl MockComputeEngine {
             .get(digest)
             .cloned()
             .ok_or(MockComputeError::UnknownDigest(*digest))
-    }
-
-    /// Look up raw bytes without type context. Used by select where we don't know
-    /// the branch type upfront.
-    fn lookup_raw(&self, digest: &[u8; 32]) -> Result<Vec<u8>, MockComputeError> {
-        if *digest == [0u8; 32] {
-            // Default to 16 bytes (u128-sized zero) for backward compat
-            return Ok(vec![0u8; 16]);
-        }
-        self.table
-            .get(digest)
-            .cloned()
-            .ok_or(MockComputeError::UnknownDigest(*digest))
-    }
-
-    /// Infer an approximate FheType from value byte length (for select digest).
-    fn infer_type_from_len(&self, len: usize) -> FheType {
-        match len {
-            8192 => FheType::EVectorU32, // arbitrary vector type — digest is unique anyway
-            _ => FheType::EUint64,
-        }
     }
 
     /// Compute digest from bytes, store mapping, return digest.
@@ -259,7 +235,7 @@ mod tests {
         let cond = engine.encode_constant(FheType::EBool, 1).unwrap();
         let yes = engine.encode_constant(FheType::EUint64, 100).unwrap();
         let no = engine.encode_constant(FheType::EUint64, 200).unwrap();
-        let result = engine.select(&cond, &yes, &no).unwrap();
+        let result = engine.select(&cond, &yes, &no, FheType::EUint64).unwrap();
         let decrypted = engine.decrypt(&result, FheType::EUint64).unwrap();
         assert_eq!(
             u64::from_le_bytes(decrypted[..8].try_into().unwrap()),

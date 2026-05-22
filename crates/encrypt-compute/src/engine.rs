@@ -41,11 +41,16 @@ pub trait ComputeEngine {
     ) -> Result<CiphertextDigest, Self::Error>;
 
     /// Ternary select: if condition then if_true else if_false.
+    ///
+    /// `fhe_type` is the type of the branches (and the result). It MUST be the
+    /// type the DSL/macro tagged on the Select node — engines should not infer
+    /// it from operand byte length.
     fn select(
         &mut self,
         condition: &CiphertextDigest,
         if_true: &CiphertextDigest,
         if_false: &CiphertextDigest,
+        fhe_type: FheType,
     ) -> Result<CiphertextDigest, Self::Error>;
 
     /// Ternary operation (e.g., assign: vec[indices] = values).
@@ -57,10 +62,10 @@ pub trait ComputeEngine {
         a: &CiphertextDigest,
         b: &CiphertextDigest,
         c: &CiphertextDigest,
-        _fhe_type: FheType,
+        fhe_type: FheType,
     ) -> Result<CiphertextDigest, Self::Error> {
         // Default: treat as select for backward compat
-        self.select(a, b, c)
+        self.select(a, b, c, fhe_type)
     }
 
     /// Encode a plaintext constant into a ciphertext digest.
