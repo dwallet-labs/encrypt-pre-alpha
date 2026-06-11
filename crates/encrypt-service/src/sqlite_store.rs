@@ -192,6 +192,10 @@ impl CiphertextStore for SqliteStore {
         )
         .ok();
     }
+
+    fn save_digest_bytes(&self, digest: &[u8; 32], value: &[u8]) {
+        SqliteStore::save_digest_bytes(self, digest, value);
+    }
 }
 
 #[cfg(test)]

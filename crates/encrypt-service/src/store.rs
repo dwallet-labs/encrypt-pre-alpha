@@ -44,6 +44,11 @@ pub trait CiphertextStore {
 
     /// Remove an entry.
     fn remove(&self, id: &OnChainId);
+
+    /// Persist a `digest → plaintext_bytes` mapping for the compute engine to
+    /// reload on restart. Default is a no-op; backends that own a digest table
+    /// (e.g. `SqliteStore`) should override.
+    fn save_digest_bytes(&self, _digest: &[u8; 32], _value: &[u8]) {}
 }
 
 /// In-memory ciphertext store for local development.
