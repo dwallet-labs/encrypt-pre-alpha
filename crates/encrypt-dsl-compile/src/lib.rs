@@ -797,6 +797,9 @@ fn method_op(ident: &syn::Ident) -> Result<u8, syn::Error> {
         "is_less_or_equal" => Ok(45),
         // Conditional (60-61)
         "select_scalar" => Ok(61),
+        // Random (70-71)
+        "random" => Ok(70),
+        "random_range" => Ok(71),
         // Conversion (80-86)
         "extract_lsbs" => Ok(80),
         "pack_into" => Ok(81),
